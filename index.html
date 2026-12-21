@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#faf9f5">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="192.png">
+<title>Fotofach</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;background:#faf9f5;color:#19233a;font:16px system-ui;max-width:1200px;height:100dvh;display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 4vw max(12px,env(safe-area-inset-bottom));gap:1.6dvh}
+header,nav,button,.row,summary{display:flex;align-items:center;gap:10px}
+header{font-weight:800;letter-spacing:-1.3px;font-size:26px}
+header img{width:39px;border-radius:13px}
+button,input,select,a{font:inherit;color:inherit;border:none;border-radius:16px;padding:12px;background:#eeede8;min-width:0}
+button,a,summary{cursor:pointer;justify-content:center;font-weight:650;letter-spacing:-.3px}
+button:active{transform:scale(.97)}
+svg{width:22px;height:22px;flex:none}
+#settings,.right{margin-left:auto}
+main{flex:1;min-height:0;display:grid;gap:clamp(7px,1.4vmin,16px)}
+.tile{background:var(--bg);border-radius:clamp(20px,6vmin,36px);position:relative;flex-direction:column;container-type:size;padding:0;gap:0;overflow:hidden}
+.tile>svg{width:34cqmin;height:34cqmin;stroke-width:1.55;margin-top:8cqmin}
+.tile b{margin-top:5cqmin;font-size:clamp(12px,10.6cqmin,28px);letter-spacing:-.04em;max-width:95%;overflow-wrap:anywhere;line-height:1.05}
+.tile small{position:absolute;top:8%;left:9%;right:9%;display:flex;justify-content:space-between;align-items:center;font-size:clamp(10px,7cqmin,15px);font-weight:550;opacity:.72}
+small svg{width:1.4em;height:1.4em}
+nav{background:#eaeae6;border-radius:40px;padding:5px;width:min(100%,440px);align-self:center}
+nav button{flex:1;border-radius:40px;background:none;padding:11px 0}
+.active,.primary{color:white;background:#19233a}
+dialog{background:#faf9f5;color:inherit;width:min(94%,480px);max-height:92dvh;border:0;border-radius:26px;padding:20px}
+dialog::backdrop{background:#111b3190}
+h2{margin:0;letter-spacing:-1px}
+.row{margin-bottom:12px}
+.wide,input,select{width:100%;margin:5px 0 12px}
+.wide{justify-content:flex-start}
+label,p{font-size:14px}
+.choices,.gallery{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:10px 0 18px}
+.gallery{grid-template-columns:repeat(3,1fr)}
+.gallery button{padding:0;overflow:hidden}
+.gallery img{width:100%;aspect-ratio:1;object-fit:cover}
+#toast{position:fixed;bottom:12%;align-self:center;background:#19233a;color:white;border-radius:22px;padding:14px;max-width:90%}
+@media(max-height:520px){body{padding:7px 2vw}header{font-size:20px;height:36px}header img{width:32px}button,nav button{padding:7px}nav{width:50%;position:absolute;top:5px;right:12%;padding:2px}.tile>svg{height:28cqmin}}
+</style>
+<header><img src="192.png" alt="">Fotofach<button id="settings" aria-label="Ordner verwalten"></button></header>
+<main></main><nav><button id="capture"></button><button id="albums"></button></nav>
+<input hidden id="file" type="file" accept="image/*" capture="environment">
+<dialog></dialog><div hidden role="status" id="toast"></div>
+<script src="icons.js"></script><script src="zip.js"></script>
+<script>
+const $=s=>document.querySelector(s), grid=$('main'), modal=$('dialog'), file=$('#file')
+const colors=['#ffbf9e','#bcd9ff','#ffc6d9','#c6e7c9','#ffdf8d','#d5c6fc','#ade4e6','#f6c4ac']
+const symbols=Object.keys(icons).slice(3,15)
+let folders=JSON.parse(localStorage.fotofach||'null')||['Rechnungen','Arbeitsnotizen','Familie','Zuhause','Reisen','Garten'].map((name,i)=>({name,id:i,color:i,icon:symbols[i],size:[1600,2048,4032,2048,4032,2048][i]}))
+let browsing=false,target,db,timer,urls=[]
+function notice(message){
+ clearTimeout(timer)
+ $('#toast').textContent=message
+ $('#toast').hidden=false
+ timer=setTimeout(()=>$('#toast').hidden=true,3500)
+}
+function button(parent,html,action,cls=''){
+ const el=document.createElement('button')
+ el.innerHTML=html
+ el.className=cls
+ el.onclick=action
+ parent.append(el)
+ return el
+}
+const req=indexedDB.open('fotofach',1)
+req.onupgradeneeded=()=>req.result.createObjectStore('photos',{keyPath:'id',autoIncrement:true}).createIndex('folder','folder')
+req.onerror=()=>alert('Lokaler Speicher ist nicht verfügbar.')
+req.onsuccess=()=>{db=req.result;render()}
+function transaction(fn){
+ return new Promise((resolve,reject)=>{
+ const tx=db.transaction('photos','readwrite')
+ const result=fn(tx.objectStore('photos'))
+ tx.oncomplete=()=>resolve(result.result)
+ tx.onabort=()=>reject(tx.error)
+ })
+}
+const keys=f=>transaction(s=>s.index('folder').getAllKeys(f.id))
+const get=id=>transaction(s=>s.get(id))
+function layout(){
+ const w=grid.clientWidth,h=grid.clientHeight,n=folders.length
+ let best=Infinity
+ for(let c=1;c<=n;c++){
+  const r=Math.ceil(n/c),score=Math.abs(Math.log(w*r/h/c))+.85*(r*c-n)/n
+  if(score<best){
+   best=score
+   grid.style.gridTemplate='repeat('+r+',1fr) / repeat('+c*2+',1fr)'
+   Array.from(grid.children).forEach((el,i)=>{
+    const start=i%c*2+1+(i>=(r-1)*c?r*c-n:0)
+    el.style.gridColumn=start+' / span 2'
+   })
+  }
+ }
+}
+new ResizeObserver(layout).observe(grid)
+function render(){
+ grid.replaceChildren()
+ $('#capture').className=browsing?'':'active'
+ $('#albums').className=browsing?'active':''
+ for(const f of folders){
+  const el=button(grid,'<small>'+icons[browsing?'folder':'camera']+'<span></span></small>'+icons[f.icon]+'<b></b>',()=>{
+   if(browsing)return gallery(f)
+   target={...f}
+   file.value=''
+   file.click()
+  },'tile')
+  el.style.setProperty('--bg',colors[f.color])
+  el.querySelector('b').textContent=f.name
+  const info=el.querySelector('span')
+  if(browsing)keys(f).then(ids=>info.textContent=ids.length===1?'1 Foto':ids.length+' Fotos')
+  else info.textContent=f.size+' px'
+ }
+ layout()
+}
+for(const [id,icon,label,action] of [['settings','sliders-horizontal','',manage],['capture','camera','Aufnahme',()=>{browsing=false;render()}],['albums','folders','Ordner',()=>{browsing=true;render()}]]){
+ $('#'+id).innerHTML=icons[icon]+label
+ $('#'+id).onclick=action
+}
+file.onchange=async()=>{
+ if(!file.files.length)return
+ const f=target
+ try{
+ const img=new Image()
+ img.src=url(file.files[0])
+ await img.decode()
+ URL.revokeObjectURL(img.src)
+ const scale=f.size/Math.max(img.width,img.height)
+ const canvas=document.createElement('canvas')
+ canvas.width=Math.max(1,Math.round(img.width*scale))
+ canvas.height=Math.max(1,Math.round(img.height*scale))
+ canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.92))
+ if(!blob)throw Error()
+ await transaction(s=>s.add({folder:f.id,blob,date:Date.now()}))
+ notice('In „'+f.name+'“ gespeichert')
+ navigator.storage?.persist?.().catch(()=>{})
+ if(browsing)render()
+ }catch{alert('Foto konnte nicht gespeichert werden. Bitte Bildformat und freien Speicher prüfen.')}
+}
+function url(blob){const src=URL.createObjectURL(blob);urls.push(src);return src}
+function release(){urls.forEach(src=>URL.revokeObjectURL(src));urls=[]}
+modal.onclose=release
+function panel(title,back){
+ release()
+ modal.innerHTML='<div class="row"><h2></h2></div>'
+ const row=modal.firstChild
+ row.firstChild.textContent=title
+ const close=button(row,icons.x,()=>modal.close(),'right')
+ close.ariaLabel='Schließen'
+ if(back){const b=button(row,icons['arrow-left'],back);b.ariaLabel='Zurück';row.prepend(b)}
+ modal.showModal()
+ modal.scrollTop=0
+}
+function manage(){
+ panel('Ordner · '+folders.length+'/8')
+ folders.forEach(f=>{
+ const b=button(modal,icons[f.icon]+'<span></span><i class="right">'+icons.pencil+'</i>',()=>edit(f),'wide')
+ b.style.background=colors[f.color]
+ b.querySelector('span').textContent=f.name
+ })
+ if(folders.length<8)button(modal,icons.plus+' Neuer Ordner',()=>edit(),'primary wide')
+ modal.insertAdjacentHTML('beforeend','<p>Fotos bleiben lokal in dieser App. Beim Löschen der Websitedaten gehen sie verloren. Sichere sie regelmäßig.</p>')
+ button(modal,icons.download+' Alle Ordner als ZIP',backup,'wide')
+}
+function save(next){
+ try{localStorage.fotofach=JSON.stringify(next)}catch{return alert('Einstellungen konnten nicht gespeichert werden.')}
+ folders=next
+ render()
+ manage()
+}
+async function edit(old){
+ const f=old?{...old}:{id:Date.now(),color:colors.findIndex((_,i)=>!folders.some(v=>v.color===i)),icon:'folder',size:2048}
+ panel(old?'Ordner bearbeiten':'Neuer Ordner',manage)
+ modal.insertAdjacentHTML('beforeend','<label>Ordnername<input maxlength="16" placeholder="z. B. Projekte"></label><label>Lange Bildkante<select>'+[1024,1600,2048,3072,4032].map(n=>'<option value="'+n+'">'+n+' Pixel</option>').join('')+'</select></label>Symbol<div class="choices"></div>')
+ const input=$('dialog input'),select=$('select')
+ input.value=f.name||''
+ select.value=f.size
+ for(const icon of symbols){
+ const b=button($('.choices'),icons[icon],()=>{
+ $('.choices .active')?.classList.remove('active')
+ b.classList.add('active')
+ f.icon=icon
+ },icon===f.icon?'active':'')
+ b.ariaLabel=icon
+ }
+ button(modal,'Speichern',()=>{
+ f.name=input.value.trim()
+ f.size=+select.value
+ if(!/^[\p{L}\p{N} _-]+$/u.test(f.name)||folders.some(v=>v!==old&&v.name.toLowerCase()===f.name.toLowerCase()))return alert('Bitte einen eindeutigen Namen mit Buchstaben, Zahlen, Leerzeichen, - oder _ eingeben.')
+ save(old?folders.map(v=>v===old?f:v):[...folders,f])
+ },'primary wide')
+ if(old&&folders.length>1)button(modal,'Leeren Ordner entfernen',async()=>{
+ if((await keys(f)).length)return alert('Dieser Ordner enthält noch Fotos.')
+ if(confirm('Ordner entfernen?'))save(folders.filter(v=>v!==old))
+ },'wide')
+}
+function filename(p){return new Date(p.date).toISOString().slice(0,19).replaceAll(':','-')+'_'+p.id+'.jpg'}
+async function gallery(f){
+ panel(f.name)
+ const box=document.createElement('div')
+ box.className='gallery'
+ modal.append(box)
+ const ids=await keys(f)
+ if(!ids.length)box.outerHTML='<p>Noch keine Fotos. Tippe unter „Aufnahme“ auf diesen Ordner.</p>'
+ for(const id of ids.reverse()){
+ const p=await get(id)
+ if(!box.isConnected||!modal.open)return
+ button(box,'<img alt="Foto '+id+'" src="'+url(p.blob)+'">',()=>detail(f,p))
+ }
+}
+function detail(f,p){
+ panel(f.name,()=>gallery(f))
+ const src=url(p.blob)
+ modal.insertAdjacentHTML('beforeend','<img style="width:100%;max-height:60dvh;object-fit:contain" src="'+src+'"><div class="row"><a href="'+src+'" download="'+filename(p)+'">JPEG speichern</a></div>')
+ button(modal.lastChild,icons['trash-2'],async()=>{
+ if(confirm('Foto endgültig löschen?')){
+ await transaction(s=>s.delete(p.id))
+ render()
+ gallery(f)
+ }
+ },'right').ariaLabel='Foto löschen'
+}
+async function backup(){
+ try{
+ const files={}
+ for(const f of folders)for(const id of await keys(f)){
+ const p=await get(id)
+ files[f.name+'/'+filename(p)]=new Uint8Array(await p.blob.arrayBuffer())
+ }
+ if(!Object.keys(files).length)return alert('Noch keine Fotos vorhanden.')
+ const link=document.createElement('a')
+ link.href=url(new Blob([fflate.zipSync(files,{level:0})],{type:'application/zip'}))
+ link.download='Fotofach.zip'
+ link.click()
+ }catch{alert('Export fehlgeschlagen. Bitte Fotos einzeln sichern.')}
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
+</script></html>
