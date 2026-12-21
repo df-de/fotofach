@@ -9,3 +9,5 @@ Für einen lokalen Test im App-Ordner `python3 -m http.server 8111` ausführen u
 Die Bilder liegen nur im lokalen Browserspeicher (IndexedDB) der jeweiligen Installation. Regelmäßig über das Reglersymbol als ZIP sichern, insbesondere vor dem Löschen von Websitedaten oder einem Gerätewechsel. Große Archive benötigen viel Arbeitsspeicher. Bei Bedarf einzelne JPEGs sichern.
 
 Symbole von Lucide und ZIP-Erstellung mit fflate. Lizenztexte liegen bei.
+
+neuer commit
